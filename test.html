@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Order Replicator — Test Form</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #f1f5f9;
+      min-height: 100vh;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 40px 16px;
+    }
+
+    .card {
+      background: #fff;
+      border-radius: 12px;
+      box-shadow: 0 4px 24px rgba(0,0,0,0.10);
+      width: 100%;
+      max-width: 480px;
+      overflow: hidden;
+    }
+
+    .card-header {
+      background: #1e293b;
+      color: #f8fafc;
+      padding: 18px 24px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .card-header .dot {
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      background: #38bdf8;
+    }
+
+    .card-header h1 { font-size: 16px; font-weight: 600; }
+    .card-header small { font-size: 11px; color: #94a3b8; margin-left: auto; }
+
+    .tabs {
+      display: flex;
+      border-bottom: 2px solid #e2e8f0;
+    }
+
+    .tab {
+      flex: 1;
+      padding: 12px;
+      text-align: center;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      border: none;
+      background: none;
+      color: #64748b;
+      transition: all 0.15s;
+    }
+
+    .tab.buy  { color: #16a34a; }
+    .tab.sell { color: #dc2626; }
+    .tab.buy.active  { background: #f0fdf4; border-bottom: 2px solid #16a34a; margin-bottom: -2px; }
+    .tab.sell.active { background: #fef2f2; border-bottom: 2px solid #dc2626; margin-bottom: -2px; }
+
+    .form-body { padding: 24px; display: flex; flex-direction: column; gap: 14px; }
+
+    label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: #475569; text-transform: uppercase; letter-spacing: 0.05em; }
+
+    input, select {
+      padding: 9px 12px;
+      border: 1.5px solid #e2e8f0;
+      border-radius: 6px;
+      font-size: 14px;
+      color: #1e293b;
+      transition: border-color 0.15s;
+      outline: none;
+      width: 100%;
+    }
+
+    input:focus, select:focus { border-color: #3b82f6; }
+
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+    .btn-buy, .btn-sell {
+      width: 100%;
+      padding: 12px;
+      border: none;
+      border-radius: 8px;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: opacity 0.15s;
+      letter-spacing: 0.03em;
+    }
+
+    .btn-buy  { background: #16a34a; color: #fff; }
+    .btn-sell { background: #dc2626; color: #fff; display: none; }
+    .btn-buy:hover, .btn-sell:hover { opacity: 0.88; }
+
+    /* Result box */
+    #result {
+      margin: 16px 24px 24px;
+      border-radius: 8px;
+      padding: 14px 16px;
+      font-size: 13px;
+      display: none;
+    }
+
+    #result.success { background: #f0fdf4; border: 1.5px solid #86efac; color: #15803d; }
+    #result.replicated { background: #eff6ff; border: 1.5px solid #93c5fd; color: #1d4ed8; }
+
+    #result h3 { font-size: 13px; font-weight: 700; margin-bottom: 8px; }
+    #result table { width: 100%; border-collapse: collapse; }
+    #result td { padding: 3px 0; font-size: 12px; }
+    #result td:first-child { color: #64748b; width: 40%; }
+    #result td:last-child { font-weight: 600; }
+
+    .hint {
+      padding: 10px 24px 20px;
+      font-size: 11px;
+      color: #94a3b8;
+      text-align: center;
+      line-height: 1.6;
+    }
+  </style>
+</head>
+<body>
+<div class="card">
+
+  <div class="card-header">
+    <div class="dot"></div>
+    <h1>Order Replicator — Test Form</h1>
+    <small>Safe · No real orders</small>
+  </div>
+
+  <div class="tabs">
+    <button class="tab buy active" onclick="setTab('buy')">▲ BUY</button>
+    <button class="tab sell" onclick="setTab('sell')">▼ SELL</button>
+  </div>
+
+  <div class="form-body">
+
+    <label>Symbol / Scrip
+      <input id="txtScrip" placeholder="e.g. RELIANCE" autocomplete="off" />
+    </label>
+
+    <div class="row">
+      <label>Quantity
+        <input id="txtQty" type="number" placeholder="e.g. 10" min="1" />
+      </label>
+      <label>Price (₹)
+        <input id="txtPrice" type="number" placeholder="e.g. 2450.00" step="0.05" />
+      </label>
+    </div>
+
+    <div class="row">
+      <label>Order Type
+        <select id="ddlOrderType">
+          <option value="">— select —</option>
+          <option value="LIMIT">Limit</option>
+          <option value="MARKET">Market</option>
+          <option value="SL">Stop Loss</option>
+          <option value="SL-M">SL-Market</option>
+        </select>
+      </label>
+      <label>Product
+        <select id="ddlProduct">
+          <option value="">— select —</option>
+          <option value="CNC">CNC (Delivery)</option>
+          <option value="MIS">MIS (Intraday)</option>
+          <option value="NRML">NRML (F&amp;O)</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="row">
+      <label>Stop Loss (₹)
+        <input id="txtStopLoss" type="number" placeholder="Optional" step="0.05" />
+      </label>
+      <label>Lot Size
+        <input id="txtLot" type="number" placeholder="Optional" min="1" />
+      </label>
+    </div>
+
+    <button id="btnBuy"  class="btn-buy"  onclick="submitOrder('BUY')">Place BUY Order</button>
+    <button id="btnSell" class="btn-sell" onclick="submitOrder('SELL')">Place SELL Order</button>
+
+  </div>
+
+  <div id="result"></div>
+
+  <div class="hint">
+    Fill the form above and click the button.<br>
+    The extension will replicate it to the other profile automatically.<br>
+    <strong>No real orders are placed — this is a test page only.</strong>
+  </div>
+
+</div>
+
+<script>
+  let currentTab = 'buy';
+
+  function setTab(tab) {
+    currentTab = tab;
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelector('.tab.' + tab).classList.add('active');
+    document.getElementById('btnBuy').style.display  = tab === 'buy'  ? 'block' : 'none';
+    document.getElementById('btnSell').style.display = tab === 'sell' ? 'block' : 'none';
+  }
+
+  function submitOrder(side) {
+    const fields = {
+      symbol:       document.getElementById('txtScrip').value,
+      quantity:     document.getElementById('txtQty').value,
+      price:        document.getElementById('txtPrice').value,
+      order_type:   document.getElementById('ddlOrderType').value,
+      product_type: document.getElementById('ddlProduct').value,
+      stop_loss:    document.getElementById('txtStopLoss').value,
+      lot_size:     document.getElementById('txtLot').value,
+    };
+
+    if (!fields.symbol || !fields.quantity) {
+      alert('Please fill in at least Symbol and Quantity.');
+      return;
+    }
+
+    // Show confirmation on THIS tab
+    const result = document.getElementById('result');
+    result.className = 'success';
+    result.style.display = 'block';
+    result.innerHTML = `
+      <h3>✅ ${side} order submitted (test)</h3>
+      <table>
+        ${Object.entries(fields).filter(([,v]) => v).map(([k,v]) =>
+          `<tr><td>${k.replace('_',' ')}</td><td>${v}</td></tr>`
+        ).join('')}
+      </table>`;
+
+    // Listen to be shown on the TARGET tab when replicated
+    window.__testOrderSide = side;
+  }
+
+  // When this tab is the TARGET, show a "replicated" banner
+  // (The extension fills fields automatically; we just detect the submit click via btnBuy/btnSell)
+  const origSubmit = window.submitOrder;
+  // Override to also handle when called from extension's btn.click()
+  document.getElementById('btnBuy').addEventListener('click', function() {
+    // Only show "replicated" banner if fields were filled by extension (not by user typing)
+    setTimeout(() => {
+      const scrip = document.getElementById('txtScrip').value;
+      if (scrip && document.getElementById('result').style.display === 'none') {
+        const result = document.getElementById('result');
+        result.className = 'replicated';
+        result.style.display = 'block';
+        result.innerHTML = `
+          <h3>🔁 Replicated from source profile</h3>
+          <table>
+            <tr><td>symbol</td><td>${document.getElementById('txtScrip').value}</td></tr>
+            <tr><td>quantity</td><td>${document.getElementById('txtQty').value}</td></tr>
+            <tr><td>price</td><td>${document.getElementById('txtPrice').value}</td></tr>
+            <tr><td>order type</td><td>${document.getElementById('ddlOrderType').value}</td></tr>
+            <tr><td>product</td><td>${document.getElementById('ddlProduct').value}</td></tr>
+          </table>`;
+      }
+    }, 100);
+  });
+</script>
+</body>
+</html>
