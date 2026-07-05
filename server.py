@@ -13,6 +13,7 @@ from flask_cors import CORS
 from storage import *
 
 import time
+import os
 
 app = Flask(__name__)
 CORS(app)  # needed so Chrome extension pages can fetch localhost
@@ -20,19 +21,23 @@ CORS(app)  # needed so Chrome extension pages can fetch localhost
 
 storage = create_storage()
 
-# # In-memory store — resets if you restart the server (that's fine)
-# latest_order = {}    # { id, fields, targets, sourceProfileId, submit }
-# profiles     = {}    # profileId → { profileId, title, url, lastSeen }
+# ------------------------------------------------------------------
+# Audit log — every replicated order is appended to a plain text file
+# next to this script. This is the record of what was copied and when
+# (useful for trading review and for troubleshooting "did it fire?").
+# ------------------------------------------------------------------
+LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'order_audit.log')
 
-# PROFILE_TTL_MS = 30_000   # drop profiles not seen within 30 seconds
 
+def _audit(line):
+    try:
+        with open(LOG_PATH, 'a', encoding='utf-8') as f:
+            f.write(line + '\n')
+    except Exception:
+        pass  # logging must never break the relay
 
-def _prune_profiles():
-    now   = int(time.time() * 1000)
-    stale = [pid for pid, p in profiles.items()
-             if now - p.get('lastSeen', 0) > PROFILE_TTL_MS]
-    for pid in stale:
-        del profiles[pid]
+# Profile expiry (dropping stale accounts) is now handled inside the storage
+# backend itself — see MemoryStorage._prune / Redis key TTL.
 
 
 # ------------------------------------------------------------------
@@ -90,6 +95,14 @@ def post_order():
         data['id'] = int(time.time() * 1000)
 
     storage.set_order(data)
+
+    n_targets = len(data.get('targets') or [])
+    n_fields  = len((data.get('fields') or {}).get('controls') or [])
+    _audit(
+        f"{time.strftime('%Y-%m-%d %H:%M:%S')} ORDER id={data['id']} "
+        f"src={data.get('sourceProfileId', '?')} targets={n_targets} "
+        f"fields={n_fields} submit={bool(data.get('submit'))}"
+    )
 
     return jsonify({
         'ok': True,

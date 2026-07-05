@@ -8,37 +8,24 @@
   window.__orderReplicatorLoaded = true;
 
   // ----------------------------------------------------------------
-  // Field selectors  (first match wins)
-  // ICICI Direct specific IDs are listed first, generic fallbacks follow.
+  // Generic form capture
+  //
+  // Instead of a hard-coded list of fields, we snapshot EVERY visible,
+  // editable control on the page (input / select / textarea) keyed by a
+  // stable selector (#id, else [name=...]). Both profiles load the same
+  // ICICI page, so the same ids/names exist on the target — whatever form
+  // is currently showing (Delivery, GTT, Cover Order, …) is captured
+  // automatically, including fields like trigger price that no hard-coded
+  // map would know about. This also survives ICICI renaming/adding fields.
   // ----------------------------------------------------------------
 
-  const FIELDS = {
-    symbol:       ['#stcode',                                          // ICICI Direct
-                   '#txtScrip', '#txtSymbol',
-                   'input[placeholder*="Symbol" i]', 'input[name*="symbol" i]', 'input[name*="scrip" i]'],
-    quantity:     ['#FML_QTY',                                         // ICICI Direct
-                   '#txtQty', '#txtQuantity',
-                   'input[placeholder*="Qty" i]', 'input[placeholder*="quantity" i]',
-                   'input[name*="qty" i]', 'input[name*="quantity" i]'],
-    price:        ['#FML_ORD_LMT_RT',                                  // ICICI Direct
-                   '#txtPrice', '#txtLimitPrice',
-                   'input[placeholder*="Price" i]', 'input[name*="price" i]'],
-    order_type:   ['#ddlOrderType', 'select[name="orderType"]', 'select[id*="orderType" i]'],
-    product_type: ['#ddlProduct',   'select[name="productType"]', 'select[id*="product" i]'],
-    stop_loss:    ['#FML_ORD_STP_LSS',                                 // ICICI Direct
-                   '#txtStopLoss', 'input[placeholder*="Stop" i]', 'input[name*="stopLoss" i]'],
-    lot_size:     ['#txtLot', 'input[placeholder*="Lot" i]', 'input[name*="lot" i]'],
-  };
+  // Words that identify an order-submit button (vs. a tab switch / nav).
+  // Used both to classify the click on the source and to find the button
+  // on the target when an exact selector match fails.
+  const ACTION_RE = /(buy|sell|submit|place|create|confirm|proceed|continue|\border\b|gtt)/i;
 
-  // Radio button groups — snapshot stores the checked radio's id,
-  // fill finds and clicks the radio with that id.
-  const RADIO_GROUPS = {
-    exchange:         'input[name="exchange-radio"]',  // ICICI: rdonse / rdobse
-    action:           'input[name="action-radio"]',    // ICICI: rdobuy / rdosell
-    order_type_radio: 'input[name="order-type"]',      // ICICI: rdolimit / rdomarket
-    product_radio:    'input[name="order-prod"]',      // ICICI: rdocash / droflexi
-  };
-
+  // High-confidence submit buttons (ICICI Direct first). Used as a fast path
+  // when classifying a click and as the final fallback when replaying one.
   const SUBMIT_SELECTORS = [
     '#btnbuysell',                                                      // ICICI Direct
     '#btnBuy', '#btnSell', '#btnSubmit',
@@ -59,36 +46,78 @@
   let lastProcessedOrderId = null;   // prevents processing the same order twice
   let currentPath          = location.pathname;
   let pollInterval         = null;
-  let submitObserverAttached = false;
+  let clickListenerAttached = false; // document click listener added once
   let tickCount            = 0;
 
   // ----------------------------------------------------------------
   // DOM helpers
   // ----------------------------------------------------------------
 
-  function findEl(selectors) {
-    for (const sel of selectors) {
-      try {
-        const el = document.querySelector(sel);
-        if (el) return el;
-      } catch (_) {}
+  // Is the control something we should copy? Visible, enabled, editable.
+  // Skips hidden inputs (CSRF / __VIEWSTATE / session tokens), disabled and
+  // read-only fields (computed values like margin / LTP), and off-screen
+  // controls belonging to a non-active tab.
+  function isCapturable(el) {
+    const type = (el.type || el.tagName).toLowerCase();
+    if (['hidden', 'password', 'submit', 'button', 'reset', 'file', 'image'].includes(type)) return false;
+    if (el.disabled || el.readOnly) return false;
+    return isVisible(el);
+  }
+
+  function isVisible(el) {
+    if (!el) return false;
+    const rects = el.getClientRects();
+    if (!rects || rects.length === 0) return false;
+    // offsetParent is null for display:none ancestors (e.g. an inactive tab)
+    if (el.offsetParent === null && getComputedStyle(el).position !== 'fixed') return false;
+    return true;
+  }
+
+  // Escape a value for use inside an [attr="..."] selector.
+  function cssAttr(v) {
+    return String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  }
+
+  // Build a stable selector that resolves to the same element on the target.
+  // Prefer #id; fall back to [name]. Radios/checkboxes add [value] so each
+  // member of a group is addressable. Returns null if neither id nor name.
+  function buildSelector(el) {
+    if (el.id) return '#' + CSS.escape(el.id);
+    const name = el.getAttribute('name');
+    if (!name) return null;
+    const tag = el.tagName.toLowerCase();
+    const type = (el.type || '').toLowerCase();
+    if (type === 'radio' || type === 'checkbox') {
+      const val = el.getAttribute('value');
+      if (val != null) return `${tag}[name="${cssAttr(name)}"][value="${cssAttr(val)}"]`;
     }
-    return null;
+    return `${tag}[name="${cssAttr(name)}"]`;
+  }
+
+  // Snapshot every capturable control as an ordered list of {sel, type, ...}.
+  // type 'value'  → text/number/select/textarea, stores `value`
+  // type 'radio'  → stores `checked`
+  // type 'checkbox' → stores `checked`
+  function snapshotControls() {
+    const controls = [];
+    const seen = new Set();
+    for (const el of document.querySelectorAll('input, select, textarea')) {
+      if (!isCapturable(el)) continue;
+      const sel = buildSelector(el);
+      if (!sel || seen.has(sel)) continue;
+      seen.add(sel);
+      const type = (el.type || el.tagName).toLowerCase();
+      if (type === 'radio' || type === 'checkbox') {
+        controls.push({ sel, type, checked: el.checked });
+      } else {
+        controls.push({ sel, type: 'value', value: el.value });
+      }
+    }
+    return controls;
   }
 
   function snapshotFields() {
-    const snap = {};
-    // Text inputs + selects
-    for (const [field, sels] of Object.entries(FIELDS)) {
-      const el = findEl(sels);
-      if (el) snap[field] = el.value;
-    }
-    // Radio groups — store the checked radio's id so target can replay it exactly
-    for (const [field, selector] of Object.entries(RADIO_GROUPS)) {
-      const checked = document.querySelector(selector + ':checked');
-      if (checked) snap[field] = checked.id || checked.value;
-    }
-    return snap;
+    return { controls: snapshotControls() };
   }
 
   function snapshotsEqual(a, b) {
@@ -114,47 +143,83 @@
     );
   }
 
-  // fillFields is async because radio clicks can trigger ICICI Direct's own
-  // JS handlers that reset text fields (e.g. exchange click wipes quantity).
-  // We fire radios first, wait 350 ms for any resets to settle, then write
-  // the text inputs so their values are the last thing on the form.
-  async function fillFields(fields) {
+  // fillControls is async because radio/checkbox clicks can trigger ICICI
+  // Direct's own JS handlers that reset text fields (e.g. exchange click
+  // wipes quantity). We toggle radios/checkboxes first, wait 350 ms for any
+  // resets to settle, then write the value fields so they're the last thing
+  // written to the form.
+  async function fillControls(controls) {
+    if (!Array.isArray(controls)) return 0;
     let filled = 0;
 
-    // ── Step 1: Radio buttons first ──────────────────────────────────
-    for (const [field] of Object.entries(RADIO_GROUPS)) {
-      if (fields[field] === undefined) continue;
-      const radio = document.getElementById(fields[field]);
-      if (radio) {
-        radio.checked = true;
-        radio.dispatchEvent(new MouseEvent('click',  { bubbles: true }));
-        radio.dispatchEvent(new Event('change', { bubbles: true }));
+    // ── Step 1: Radios + checkboxes first ────────────────────────────
+    for (const c of controls) {
+      if (c.type !== 'radio' && c.type !== 'checkbox') continue;
+      const el = document.querySelector(c.sel);
+      if (!el) continue;
+      if (c.type === 'radio') {
+        if (!c.checked) continue;              // only the selected radio matters
+        el.checked = true;
+        el.dispatchEvent(new MouseEvent('click',  { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        filled++;
+      } else {                                  // checkbox: match exact state
+        if (el.checked !== c.checked) {
+          el.checked = c.checked;
+          el.dispatchEvent(new MouseEvent('click',  { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        }
         filled++;
       }
     }
 
-    // ── Step 2: Let the page settle after radio changes ───────────────
+    // ── Step 2: Let the page settle after toggle changes ─────────────
     await new Promise(resolve => setTimeout(resolve, 350));
 
-    // ── Step 3: Text inputs + selects ────────────────────────────────
-    for (const [field, sels] of Object.entries(FIELDS)) {
-      if (fields[field] === undefined) continue;
-      const el = findEl(sels);
-      if (el) {
-        setNativeValue(el, fields[field]);
-        fireEvents(el);
-        filled++;
-      }
+    // ── Step 3: Value fields (text / number / select / textarea) ─────
+    for (const c of controls) {
+      if (c.type !== 'value') continue;
+      const el = document.querySelector(c.sel);
+      if (!el) continue;
+      setNativeValue(el, c.value);
+      fireEvents(el);
+      filled++;
     }
 
     return filled;
   }
 
-  function findSubmitButton() {
+  // Find the button to replay on the target. Prefer the exact button the
+  // source user clicked (by selector, then by visible text); fall back to the
+  // known submit selectors. This is what makes "Create GTT" work instead of
+  // only ever looking for a "Buy" button.
+  function findSubmitButton(fields) {
+    // 1. Exact selector captured from the source click
+    if (fields && fields.submitSel) {
+      try {
+        const el = document.querySelector(fields.submitSel);
+        if (el && isVisible(el)) return el;
+      } catch (_) {}
+    }
+    // 2. Match by the source button's visible text
+    if (fields && fields.submitText) {
+      const want = fields.submitText.trim().toLowerCase();
+      if (want) {
+        const btns = document.querySelectorAll(
+          'button, input[type=submit], input[type=button], a.btn, input.btn-theme'
+        );
+        for (const b of btns) {
+          if (!isVisible(b)) continue;
+          const t = (b.innerText || b.value || '').trim().toLowerCase();
+          if (t && (t === want || t.includes(want) || want.includes(t))) return b;
+        }
+      }
+    }
+    // 3. Fallback: known submit selectors
     for (const sel of SUBMIT_SELECTORS) {
       try {
         const el = document.querySelector(sel);
-        if (el) return el;
+        if (el && isVisible(el)) return el;
       } catch (_) {}
     }
     return null;
@@ -236,16 +301,21 @@
       if (order.id === lastProcessedOrderId)  return; // already handled
       if (order.sourceProfileId === profileId) return; // our own order
       if (!order.targets?.includes(profileId)) return; // not our target
+      // Safety: ignore stale orders. order.id is the ms timestamp of when it
+      // was placed. If a target tab reloads, lastProcessedOrderId resets to
+      // null and it could otherwise REPLAY an old order still sitting on the
+      // server — a duplicate trade. A >15s-old order is never acted on.
+      if (Date.now() - order.id > 15_000)     return; // stale — do not re-fire
 
       lastProcessedOrderId = order.id;
       isReplicating = true;
 
-      const filled = await fillFields(order.fields);
+      const filled = await fillControls(order.fields?.controls);
       lastSnapshot = snapshotFields();
 
       if (order.submit) {
         setTimeout(() => {
-          const btn = findSubmitButton();
+          const btn = findSubmitButton(order.fields);
           if (btn) {
             btn.click();
             showToast('Replicator: Order submitted', '#16a34a');
@@ -265,13 +335,45 @@
   // Submit button instrumentation
   // ----------------------------------------------------------------
 
+  // A single document-level click listener (attached once, survives SPA nav).
+  // When the user clicks a button that looks like an order submit — either a
+  // known submit selector or any button whose text matches ACTION_RE — we
+  // record its selector + text so the next tick POSTs the order with submit.
+  // Tab switches (role=tab / .tab / nav tabs) are explicitly ignored.
   function instrumentSubmitButtons() {
-    if (submitObserverAttached) return;
-    submitObserverAttached = true;
+    if (clickListenerAttached) return;
+    clickListenerAttached = true;
     document.addEventListener('click', (e) => {
       if (isReplicating) return;
-      const target = e.target.closest(SUBMIT_SELECTORS.join(','));
-      if (target) target.setAttribute('data-clicked', '1');
+      const btn = e.target.closest(
+        'button, input[type=submit], input[type=button], [role=button], a.btn, input.btn-theme'
+      );
+      if (!btn) return;
+      if (btn.closest('[role=tab], [role=tablist], .tab, .tabs, .nav-tabs, ul.nav')) return;
+
+      const text = (btn.innerText || btn.value || btn.id || '').trim();
+      const known = SUBMIT_SELECTORS.some(s => { try { return btn.matches(s); } catch (_) { return false; } });
+      if (!known && !ACTION_RE.test(text)) return;
+
+      // Send the order the INSTANT Buy is clicked — not on the next 600ms tick.
+      // Clicking Buy usually makes the broker page submit/navigate, which
+      // destroys this content script before the tick would fire, so the order
+      // was being lost. Firing sendMessage here (inside the click event) hands
+      // the order to background.js — a separate context that survives the
+      // navigation — so the submit reliably reaches the server.
+      const fields = snapshotFields();
+      fields.submitSel  = buildSelector(btn);
+      fields.submitText = text;
+      lastSnapshot = fields;
+      postOrder(fields, true);
+      // Source-side confirmation so you can SEE the Buy click was detected and
+      // sent, and how many fields went with it. If you don't see this toast
+      // when you click Buy, the button wasn't recognised as a submit.
+      const nTargets = targetProfileIds.length;
+      showToast(
+        `Replicator: Buy sent → ${nTargets} target${nTargets !== 1 ? 's' : ''} (${fields.controls.length} fields)`,
+        nTargets ? '#7c3aed' : '#dc2626'
+      );
     }, true);
   }
 
@@ -300,27 +402,14 @@
       // -- Source: detect form field changes --
       if (isEnabled) {
         const snap = snapshotFields();
-        if (Object.keys(snap).length > 0 && !snapshotsEqual(snap, lastSnapshot)) {
+        if (snap.controls.length > 0 && !snapshotsEqual(snap, lastSnapshot)) {
           lastSnapshot = snap;
           await postOrder(snap, false);
         }
       }
 
-      // -- Source: detect submit button click --
-      if (isEnabled) {
-        for (const sel of SUBMIT_SELECTORS) {
-          try {
-            const btn = document.querySelector(sel);
-            if (btn && btn.getAttribute('data-clicked') === '1') {
-              btn.removeAttribute('data-clicked');
-              const fields = snapshotFields();
-              lastSnapshot = fields;
-              await postOrder(fields, true);
-              break;
-            }
-          } catch (_) {}
-        }
-      }
+      // (Submit clicks are now sent immediately from the click handler above,
+      //  so there's nothing to do here for submits.)
 
       // -- Target: check server for orders --
       await checkForOrders();
@@ -335,8 +424,7 @@
     if (location.pathname !== currentPath) {
       currentPath = location.pathname;
       lastSnapshot = {};
-      submitObserverAttached = false;
-      instrumentSubmitButtons();
+      // click listener is document-level and persists across SPA nav — no re-attach
       pingServer(); // update server with new page title / URL
     }
   });
@@ -358,6 +446,11 @@
     } catch (_) {}
 
     instrumentSubmitButtons();
+
+    // BOOT MARKER (temporary, for diagnosis): proves THIS version of the script
+    // is the one running. If you don't see this on page load, Chrome is still
+    // serving an old copy and needs a proper reload/refresh.
+    showToast('Replicator v1.2 active', '#0891b2');
 
     // Register with server immediately, then keep alive every 10 s
     await pingServer();

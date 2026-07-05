@@ -18,3 +18,9 @@ desktop.ini
 
 # Claude internal
 .claude/
+
+# Local session docs (not part of repo)
+docs/
+
+# Runtime audit log (generated on each machine)
+order_audit.log
