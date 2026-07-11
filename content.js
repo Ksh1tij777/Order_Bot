@@ -225,6 +225,17 @@
     return null;
   }
 
+  // Does THIS frame contain the order form? We treat a frame as an "order
+  // frame" if it holds one of the known submit buttons. With all_frames on,
+  // this stops empty/menu frames (and the top page full of hidden fields)
+  // from posting their junk snapshots over the real order.
+  function frameHasSubmitButton() {
+    for (const sel of SUBMIT_SELECTORS) {
+      try { if (document.querySelector(sel)) return true; } catch (_) {}
+    }
+    return false;
+  }
+
   // ----------------------------------------------------------------
   // Toast
   // ----------------------------------------------------------------
@@ -307,10 +318,18 @@
       // server — a duplicate trade. A >15s-old order is never acted on.
       if (Date.now() - order.id > 15_000)     return; // stale — do not re-fire
 
+      // This script runs in EVERY frame (all_frames). Only the frame that
+      // actually holds this order's form should act on it — otherwise the
+      // empty frames would mark the order handled and pop noise toasts.
+      const controls = order.fields?.controls || [];
+      const canFill   = controls.some(c => { try { return !!document.querySelector(c.sel); } catch (_) { return false; } });
+      const canSubmit = !!order.submit && !!findSubmitButton(order.fields);
+      if (!canFill && !canSubmit) return; // wrong frame — leave it for the right one
+
       lastProcessedOrderId = order.id;
       isReplicating = true;
 
-      const filled = await fillControls(order.fields?.controls);
+      const filled = await fillControls(controls);
       lastSnapshot = snapshotFields();
 
       if (order.submit) {
@@ -370,8 +389,19 @@
       // sent, and how many fields went with it. If you don't see this toast
       // when you click Buy, the button wasn't recognised as a submit.
       const nTargets = targetProfileIds.length;
+      // TEMP DIAGNOSTIC: break down WHY the field count is what it is.
+      //   in  = total input/select/textarea elements found in this document
+      //   cap = how many pass the "capturable" filter (visible, enabled, editable)
+      //   sel = how many of those have a usable #id or [name] selector
+      //   ifr = number of iframes on the page (fields inside these are invisible to us)
+      const allEls = document.querySelectorAll('input, select, textarea');
+      let capCount = 0, selCount = 0;
+      for (const el of allEls) {
+        if (isCapturable(el)) { capCount++; if (buildSelector(el)) selCount++; }
+      }
+      const ifr = document.querySelectorAll('iframe').length;
       showToast(
-        `Replicator: Buy sent → ${nTargets} target${nTargets !== 1 ? 's' : ''} (${fields.controls.length} fields)`,
+        `Buy sent → ${nTargets} tgt (${fields.controls.length}f) | in:${allEls.length} cap:${capCount} sel:${selCount} ifr:${ifr}`,
         nTargets ? '#7c3aed' : '#dc2626'
       );
     }, true);
@@ -400,7 +430,9 @@
 
     if (!isReplicating) {
       // -- Source: detect form field changes --
-      if (isEnabled) {
+      // Only the frame that actually holds the order form posts updates, so
+      // empty frames don't overwrite the real order with 1-field junk.
+      if (isEnabled && frameHasSubmitButton()) {
         const snap = snapshotFields();
         if (snap.controls.length > 0 && !snapshotsEqual(snap, lastSnapshot)) {
           lastSnapshot = snap;
@@ -448,9 +480,11 @@
     instrumentSubmitButtons();
 
     // BOOT MARKER (temporary, for diagnosis): proves THIS version of the script
-    // is the one running. If you don't see this on page load, Chrome is still
-    // serving an old copy and needs a proper reload/refresh.
-    showToast('Replicator v1.2 active', '#0891b2');
+    // is the one running. Only in the top page — otherwise it fires once per
+    // iframe (5+ times) on ICICI.
+    if (window.top === window) {
+      showToast('Replicator v1.2 active', '#0891b2');
+    }
 
     // Register with server immediately, then keep alive every 10 s
     await pingServer();

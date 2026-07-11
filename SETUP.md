@@ -35,9 +35,13 @@ Do this in **every** Chrome profile that should take part (source and targets):
 1. Open `chrome://extensions`
 2. Turn on **Developer mode** (top-right toggle).
 3. Click **"Load unpacked"**.
-4. Select this folder:
-   `C:\Users\Kshitij verma\order-replicator-extension`
+4. Select **the folder you extracted this project into** — the one that
+   contains `manifest.json` (for example `...\Downloads\order-replicator-extension`).
 5. The **Order Replicator** icon appears in the toolbar.
+
+> After a Windows restart, the extension may show "Load unpacked extensions
+> disabled" — just open `chrome://extensions`, toggle **Developer mode** back
+> on, and it re-enables. (This is normal for unpacked extensions.)
 
 ---
 
